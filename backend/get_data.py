@@ -7,19 +7,7 @@ import pandas as pd
 import requests
 from shapely.geometry import shape
 
-# Toronto Open Data is stored in a CKAN instance. It's APIs are documented here:
-# https://docs.ckan.org/en/latest/api/
-
-# To hit our API, you'll be making requests to:
-base_url = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
-
-# Datasets are called "packages". Each package can contain many "resources"
-# To retrieve the metadata for this package and its resources, use the package name in this page's URL:
-url = base_url + "/api/3/action/package_show"
-params = { "id": "neighbourhood-crime-rates"}
-package = requests.get(url, params = params).json()
-
-def fetch_data(package: Dict[str, Any]) -> Dict[str, Any]:
+def fetch_data(package: Dict[str, Any], base_url: str, url: str) -> gpd.GeoDataFrame:
     """
     Download the datastore CSV dump, convert to GeoDataFrame,
     and configure the geometry column
