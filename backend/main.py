@@ -3,12 +3,14 @@ from typing import Optional
 
 import requests
 import pandas as pd
+import geopandas as gpd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from shapely import wkt
 from shapely.geometry import mapping
 from rapidfuzz import process, fuzz
 
+from predict import predict_crimes
 from get_data import fetch_data
 
 app = FastAPI()
@@ -24,16 +26,19 @@ package = requests.get(url, params = params).json()
 
 # ALL DATA
 gdf = fetch_data(package, base_url, url)
+predicted_df = predict_crimes()
 
 # Calculate avg crime rate in each neighbourhood
 crime_columns = [col for col in gdf.columns if "RATE" in col]
 gdf["AVG_CRIME_RATE"] = gdf[crime_columns].mean(axis=1)
 
+merged_gdf = gdf.merge(predicted_df, on="AREA_NAME", how="left")
+
 # Set index for easy lookup
-gdf.set_index('AREA_NAME', inplace=True)
+merged_gdf.set_index('AREA_NAME', inplace=True)
 
 # Store list of valid neighbourhood names
-VALID_NEIGHBOURHOODS = gdf.index.tolist()
+VALID_NEIGHBOURHOODS = merged_gdf.index.tolist()
 
 print(f"Loaded {len(VALID_NEIGHBOURHOODS)} neighbourhoods")
 
@@ -102,7 +107,7 @@ def validate_location(data: LocationInput):
     Validate and correct a location name without returning geometry.
     Useful for the AI to verify location names before requesting geometry.
     """
-    if data.location in gdf.index:
+    if data.location in merged_gdf.index:
         return {
             "valid": True,
             "matched_name": data.location,
@@ -139,7 +144,7 @@ def get_geometry(data: LocationInput):
     Uses fuzzy matching to handle approximate location names.
     """
     # Try exact match first
-    if data.location in gdf.index:
+    if data.location in merged_gdf.index:
         matched_location = data.location
         match_score = 100
     else:
@@ -166,7 +171,7 @@ def get_geometry(data: LocationInput):
             )
     
     # Get geometry and crime data
-    neighbourhood_data = gdf.loc[matched_location]
+    neighbourhood_data = merged_gdf.loc[matched_location]
     geom = neighbourhood_data['geometry']
     
     # Check if geometry is already a Shapely object or WKT string
@@ -205,7 +210,7 @@ def get_crime_stats(data: LocationInput):
     Returns all crime data without geometry (for AI analysis and text response).
     """
     # Try exact match first
-    if data.location in gdf.index:
+    if data.location in merged_gdf.index:
         matched_location = data.location
         match_score = 100
     else:
@@ -228,13 +233,13 @@ def get_crime_stats(data: LocationInput):
             )
     
     # Get all data for the neighbourhood
-    neighbourhood_data = gdf.loc[matched_location]
+    neighbourhood_data = merged_gdf.loc[matched_location]
     
     # Organize crime data by type
     crime_types = ['ASSAULT', 'AUTOTHEFT', 'BIKETHEFT', 'BREAKENTER', 
                    'HOMICIDE', 'ROBBERY', 'SHOOTING', 'THEFTFROMMV', 'THEFTOVER']
     
-    years = list(range(2014, 2025))
+    years = list(range(2014, 2027))
     
     # Build comprehensive crime statistics
     crime_stats = {
@@ -248,13 +253,12 @@ def get_crime_stats(data: LocationInput):
     
     # Add data for each crime type
     for crime_type in crime_types:
-        # Get counts and rates, filtering out None values for calculations
         counts = {
-            str(year): safe_int(neighbourhood_data[f"{crime_type}_{year}"]) 
+            str(year): safe_int(neighbourhood_data.get(f"{crime_type}_{year}", None))
             for year in years
         }
         rates = {
-            str(year): safe_float(neighbourhood_data[f"{crime_type}_RATE_{year}"]) 
+            str(year): safe_float(neighbourhood_data.get(f"{crime_type}_RATE_{year}", None))
             for year in years
         }
         
